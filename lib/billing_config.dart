@@ -5,7 +5,7 @@
 /// While this is empty, the app runs in **local-stub mode**: the paywall unlocks
 /// plans locally with no real charge, so everything still builds and runs.
 /// The moment a real key is set, the app switches to real Google Play purchases.
-const String kRevenueCatApiKey = '';
+const String kRevenueCatApiKey = 'goog_QPmORvoQxxYlYbJbarzBjCvAqBs';
 
 /// Entitlement identifiers you create in RevenueCat (Project → Entitlements).
 const String kEntitlementPlus = 'plus';
