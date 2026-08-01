@@ -1,0 +1,9 @@
+# Copy this file to android/key.properties and fill in your real values.
+# key.properties is git-ignored — NEVER commit it or the .jks keystore.
+#
+# storeFile MUST be an absolute path to the keystore you generate with keytool.
+
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=upload
+storeFile=/Users/minhnie/keys/pickmeup-upload.jks
