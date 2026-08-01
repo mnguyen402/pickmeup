@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
+import 'entitlement.dart';
 import 'screens/home_screen.dart';
 import 'service.dart';
 import 'theme.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Entitlement.init(); // configure RevenueCat (no-op in stub mode)
   FlutterForegroundTask.initCommunicationPort();
   MoanService.init();
   runApp(const PickMeUpApp());

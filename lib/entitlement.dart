@@ -1,5 +1,7 @@
+import 'package:purchases_flutter/purchases_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'billing_config.dart';
 import 'sounds.dart';
 
 /// The user's subscription tier. Stored locally for now (a stub for real Google
@@ -38,21 +40,76 @@ SoundTier tierForAsset(String asset) {
   return SoundTier.plus;
 }
 
-/// Local entitlement store. Replace [setPlan] with a real Play Billing purchase
-/// callback when billing is wired up; the rest of the app reads [current].
+/// Entitlement store. With a RevenueCat key set ([billingEnabled]), the plan is
+/// driven by RevenueCat's active entitlements and cached to prefs so the
+/// background service isolate (which can't talk to RevenueCat) can read it.
+/// Without a key, it falls back to a local stub for development.
 class Entitlement {
   static const _key = 'plan';
 
-  static Future<Plan> current() async {
-    final prefs = await SharedPreferences.getInstance();
-    final name = prefs.getString(_key);
-    return Plan.values.firstWhere(
-      (p) => p.name == name,
-      orElse: () => Plan.free,
-    );
+  /// Configure RevenueCat once at startup. No-op in stub mode.
+  static Future<void> init() async {
+    if (!billingEnabled) return;
+    await Purchases.setLogLevel(LogLevel.error);
+    await Purchases.configure(PurchasesConfiguration(kRevenueCatApiKey));
   }
 
-  static Future<void> setPlan(Plan plan) async {
+  /// The plan for the UI. In billing mode, resolved from RevenueCat and cached;
+  /// in stub mode (or if RevenueCat is unreachable) read from the cache.
+  static Future<Plan> current() async {
+    if (billingEnabled) {
+      try {
+        final plan = _planFromInfo(await Purchases.getCustomerInfo());
+        await _cache(plan);
+        return plan;
+      } catch (_) {
+        // Offline or not-yet-configured — fall back to the last-known plan.
+      }
+    }
+    return _readCached();
+  }
+
+  /// Last-known plan from prefs. Safe to call from the service isolate.
+  static Future<Plan> cachedPlan() => _readCached();
+
+  /// Buy a package; returns the resulting plan. (billing mode)
+  static Future<Plan> purchase(Package package) async {
+    final result = await Purchases.purchase(PurchaseParams.package(package));
+    final plan = _planFromInfo(result.customerInfo);
+    await _cache(plan);
+    return plan;
+  }
+
+  /// Restore prior purchases; returns the resulting plan. (billing mode)
+  static Future<Plan> restore() async {
+    final plan = _planFromInfo(await Purchases.restorePurchases());
+    await _cache(plan);
+    return plan;
+  }
+
+  /// Current RevenueCat offerings (null in stub mode).
+  static Future<Offerings?> offerings() async {
+    if (!billingEnabled) return null;
+    return Purchases.getOfferings();
+  }
+
+  /// Stub-mode plan setter (paywall uses this only when billing is disabled).
+  static Future<void> setPlan(Plan plan) => _cache(plan);
+
+  static Plan _planFromInfo(CustomerInfo info) {
+    final active = info.entitlements.active;
+    if (active.containsKey(kEntitlementPremium)) return Plan.pro;
+    if (active.containsKey(kEntitlementPlus)) return Plan.plus;
+    return Plan.free;
+  }
+
+  static Future<Plan> _readCached() async {
+    final prefs = await SharedPreferences.getInstance();
+    final name = prefs.getString(_key);
+    return Plan.values.firstWhere((p) => p.name == name, orElse: () => Plan.free);
+  }
+
+  static Future<void> _cache(Plan plan) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key, plan.name);
   }

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:purchases_flutter/purchases_flutter.dart';
 
+import '../billing_config.dart';
 import '../entitlement.dart';
 import '../theme.dart';
 import '../widgets/pulse_ring.dart';
@@ -53,6 +56,103 @@ class PaywallScreen extends StatefulWidget {
 class _PaywallScreenState extends State<PaywallScreen> {
   late int _selected =
       widget.current == Plan.free ? 2 : _planFor.indexOf(widget.current);
+  final Map<Plan, Package> _packages = {};
+  final Map<Plan, String> _prices = {}; // live Play prices, e.g. "$4.99"
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (billingEnabled) _loadOfferings();
+  }
+
+  Future<void> _loadOfferings() async {
+    try {
+      final offerings = await Entitlement.offerings();
+      final pkgs = offerings?.current?.availablePackages ?? const [];
+      if (!mounted) return;
+      setState(() {
+        for (final p in pkgs) {
+          final id = p.storeProduct.identifier;
+          if (id.startsWith(kProductPremium)) {
+            _packages[Plan.pro] = p;
+            _prices[Plan.pro] = p.storeProduct.priceString;
+          } else if (id.startsWith(kProductPlus)) {
+            _packages[Plan.plus] = p;
+            _prices[Plan.plus] = p.storeProduct.priceString;
+          }
+        }
+      });
+    } catch (_) {/* leave static prices */}
+  }
+
+  /// Live Play price for a plan, else the placeholder from [_plans].
+  String _priceFor(Plan plan, String fallback) => _prices[plan] ?? fallback;
+
+  void _snack(String msg) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  /// Act on the selected plan: real purchase in billing mode, stub otherwise.
+  Future<void> _act(Plan planEnum) async {
+    if (planEnum == Plan.free) {
+      if (billingEnabled) {
+        _snack('Manage or cancel your subscription in Google Play.');
+      } else {
+        await Entitlement.setPlan(Plan.free);
+        if (mounted) Navigator.pop(context);
+      }
+      return;
+    }
+    if (!billingEnabled) {
+      await Entitlement.setPlan(planEnum); // stub unlock
+      if (mounted) Navigator.pop(context);
+      return;
+    }
+    final pkg = _packages[planEnum];
+    if (pkg == null) {
+      _snack('That plan isn’t available right now.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await Entitlement.purchase(pkg);
+      if (mounted) Navigator.pop(context);
+    } on PlatformException catch (e) {
+      if (PurchasesErrorHelper.getErrorCode(e) !=
+          PurchasesErrorCode.purchaseCancelledError) {
+        _snack('Purchase didn’t go through. Please try again.');
+      }
+    } catch (_) {
+      _snack('Purchase didn’t go through. Please try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _restore() async {
+    if (!billingEnabled) {
+      _snack('Restore works once billing is set up.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final plan = await Entitlement.restore();
+      if (!mounted) return;
+      if (plan == Plan.free) {
+        _snack('No active purchases found.');
+      } else {
+        _snack('${plan.label} restored.');
+        Navigator.pop(context);
+      }
+    } catch (_) {
+      _snack('Couldn’t restore purchases.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -100,16 +200,24 @@ class _PaywallScreenState extends State<PaywallScreen> {
                     for (var i = 0; i < _plans.length; i++)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 14),
-                        child: _planCard(_plans[i], i == _selected,
+                        child: _planCard(
+                            _plans[i],
+                            i == _selected,
                             _planFor[i] == widget.current,
+                            _priceFor(_planFor[i], _plans[i].price),
                             () => setState(() => _selected = i)),
                       ),
                   ],
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
                 child: _cta(plan),
+              ),
+              TextButton(
+                onPressed: _busy ? null : _restore,
+                child: const Text('Restore purchases',
+                    style: TextStyle(color: AppColors.muted, fontSize: 13)),
               ),
               const Padding(
                 padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
@@ -129,21 +237,18 @@ class _PaywallScreenState extends State<PaywallScreen> {
   Widget _cta(_Plan plan) {
     final planEnum = _planFor[_selected];
     final isCurrent = planEnum == widget.current;
-    final label = isCurrent
-        ? 'You’re on ${plan.name}'
-        : planEnum == Plan.free
-            ? 'Switch to Free'
-            : 'Start ${plan.name} — ${plan.price} a month';
+    final price = _priceFor(planEnum, plan.price);
+    final label = _busy
+        ? 'Please wait…'
+        : isCurrent
+            ? 'You’re on ${plan.name}'
+            : planEnum == Plan.free
+                ? (billingEnabled ? 'Manage in Google Play' : 'Switch to Free')
+                : 'Start ${plan.name} — $price a month';
     return SizedBox(
       width: double.infinity,
       child: FilledButton(
-        onPressed: isCurrent
-            ? null
-            : () async {
-                // Stub purchase: unlock locally. Swap for real Play Billing.
-                await Entitlement.setPlan(planEnum);
-                if (mounted) Navigator.pop(context);
-              },
+        onPressed: (isCurrent || _busy) ? null : () => _act(planEnum),
         style: FilledButton.styleFrom(
           backgroundColor: AppColors.accent,
           disabledBackgroundColor: AppColors.cardFill,
@@ -160,8 +265,8 @@ class _PaywallScreenState extends State<PaywallScreen> {
     );
   }
 
-  Widget _planCard(
-      _Plan plan, bool selected, bool isCurrent, VoidCallback onTap) {
+  Widget _planCard(_Plan plan, bool selected, bool isCurrent, String price,
+      VoidCallback onTap) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -219,7 +324,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Text(plan.price,
+                    Text(price,
                         style: const TextStyle(
                             fontSize: 26,
                             fontWeight: FontWeight.w800,

@@ -70,7 +70,7 @@ class MoanTaskHandler extends TaskHandler {
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     // Load user settings (written by the UI isolate via SharedPreferences).
     final prefs = await SharedPreferences.getInstance();
-    _plan = await Entitlement.current();
+    _plan = await Entitlement.cachedPlan();
     _detector.setSensitivity(kFixedSensitivity);
     _pickupSounds = loadSelection(
         prefs, Prefs.pickupSounds, Prefs.pickupSound, defaultPickupSound,
