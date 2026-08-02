@@ -216,6 +216,7 @@ class MoanService {
     }
     return FlutterForegroundTask.startService(
       serviceId: 424242,
+      serviceTypes: [ForegroundServiceTypes.specialUse],
       notificationTitle: 'PickMeUp',
       notificationText: 'Active in the background',
       callback: startCallback,
